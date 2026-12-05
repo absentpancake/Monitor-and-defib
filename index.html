@@ -1904,6 +1904,35 @@ body.chart-focus.portrait-split-layout #instructorChart {
     margin: 0;
   }
 }
+
+/* Quick instructor access and viewport-contained controls. */
+#skipInstructor { --button-fill: #a92732; --button-edge: #e1767c; font-weight: 600; }
+html, body { max-width: 100%; }
+body { overflow-x: clip; }
+body.chart-focus #instructorChart { min-width: 0; max-width: 100%; overflow-x: hidden; }
+#instructorChart > *, #instructorChart details, #instructorChart fieldset { min-width: 0; max-width: 100%; }
+#instructorChart :is(input, select, textarea, button) { max-width: 100%; }
+#instructorChart :is(.compact-table-scroll, .flow-scroll, .rating-wrap) { min-width: 0; max-width: 100%; overflow-x: auto; }
+#instructorChart .chart-view-options label { flex-wrap: wrap; }
+#instructorChart .compact-actions label { white-space: normal; }
+#instructorChart .scenario-top-controls span { margin-left: 0; }
+#instructorChart .pcc-rating-controls { min-width: 0; flex-wrap: wrap; }
+#instructorChart .pcc-rating-controls select { min-width: 0; }
+#instructorChart { overflow-wrap: anywhere; }
+@media (max-width: 740px) {
+  #instructorChart .vitals-table { min-width: 0; display: block; }
+  #instructorChart .vitals-table thead { display: none; }
+  #instructorChart .vitals-table tbody { display: block; }
+  #instructorChart .vitals-table tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; margin-bottom: 6px; }
+  #instructorChart .vitals-table th { grid-column: 1 / -1; width: auto; text-align: left; }
+  #instructorChart .vitals-table td { min-width: 0; padding: 3px; font-size: 17px; }
+  #instructorChart .vitals-table td::before { content: attr(data-vital); display: block; font-size: 11px; color: #a9c1d3; margin-bottom: 3px; }
+  #instructorChart .vitals-table :is(input, output) { font-size: 16px; }
+  #instructorChart .vitals-table input { min-height: 40px; }
+  #instructorChart .target-patterns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #instructorChart .scenario-top-controls span { flex-basis: 100%; }
+  #instructorChart .chart-heading { flex-wrap: wrap; }
+}
     </style></head
   ><body class="setup-mode student-view">
     <section id="startup" class="startup"
@@ -2112,7 +2141,7 @@ body.chart-focus.portrait-split-layout #instructorChart {
       </section>
       <section id="instructorChart" class="instructor-chart" aria-label="Compact instructor chart">
         <aside id="instructorConnectionStatus" aria-label="Connection and offline status">
-          <strong>Direct v6</strong> · <span id="directRoleName">Choose role</span> ·
+          <strong>Direct v7</strong> · <span id="directRoleName">Choose role</span> ·
           <span id="directStatus" role="status">Direct browser pairing · experimental</span><br />
           <small id="offlineReady">Checking offline copy…</small>
         </aside>
@@ -2129,6 +2158,7 @@ body.chart-focus.portrait-split-layout #instructorChart {
             </select>
           </label>
           <button type="button" id="openAssessment">PCC assessment</button>
+          <button type="button" id="chartPairDevices">Pair devices</button>
         </div>
         <div class="scenario-top-controls"
           ><button id="restartScenario">Start</button
@@ -2410,6 +2440,7 @@ body.chart-focus.portrait-split-layout #instructorChart {
         <button id="chooseInstructor">Instructor</button>
         <button id="chooseStandalone">Single device</button>
         <button id="choosePatient">Patient display</button>
+        <button id="skipInstructor" type="button">Skip to Instructor View</button>
       </div>
     </dialog>
     <dialog
@@ -5529,6 +5560,9 @@ for (const id of tableOrder) {
   td.append(value);
   getElement('currentRow').append(td);
   const future = document.createElement('td');
+  const columnLabel = ({hr:'HR',spo2:'SpO₂',sbp:'SBP',dbp:'DBP',map:'MAP',rr:'RR',etco2:'ETCO₂',temp:'Temp'})[id];
+  td.dataset.vital = columnLabel;
+  future.dataset.vital = columnLabel;
   if (id === 'map') {
     const out = document.createElement('output');
     out.id = 'future-map';
@@ -5951,7 +5985,8 @@ if (window.visualViewport)
 // ── Startup, instructor access, and scenario controls ──
 let sessionInfo = {},
   instructorPin = '',
-  instructorUnlocked = false;
+  instructorUnlocked = false,
+  quickInstructor = false;
 const today = new Date();
 getElement('setupDate').value =
   today.getFullYear() +
@@ -5968,6 +6003,7 @@ function lockInstructor() {
 }
 
 function requestInstructor() {
+  if (quickInstructor) { unlockInstructor(); return; }
   if (!instructorPin) return;
   getElement('unlockPin').value = '';
   getElement('pinError').textContent = '';
@@ -6018,6 +6054,7 @@ getElement('setupForm').onsubmit = (e) => {
     startedAt: new Date().toISOString(),
   };
   getElement('pccActor').value = info.studentsOrTeam;
+  quickInstructor = false;
   instructorPin = pin;
   getElement('setupPin').value = '';
   getElement('confirmPin').value = '';
@@ -6207,6 +6244,7 @@ getElement('newScenario').onclick = () => {
   getElement('pccActor').value = '';
   sessionInfo = {};
   instructorPin = '';
+  quickInstructor = false;
   lockInstructor();
   document.body.classList.add('setup-mode');
   getElement('startup').hidden = false;
@@ -7217,7 +7255,7 @@ function directSnapshot() {
     pacingThreshold,
     pulselessVT,
     seq: ++directSeq,
-    ready: !!instructorPin,
+    ready: !!instructorPin || quickInstructor,
     current: {
       ...patientState,
     },
@@ -7843,6 +7881,33 @@ getElement('chooseStandalone').onclick = () => {
   directStatus('Running on this device');
 };
 getElement('chooseInstructor').onclick = () => chooseDirectRole('instructor');
+getElement('skipInstructor').onclick = () => {
+  ensureAudio();
+  quickInstructor = true;
+  instructorPin = '';
+  sessionInfo = { date: getElement('setupDate').value, startedAt: new Date().toISOString() };
+  getElement('directRolePicker').close();
+  if (isSecureContext && window.RTCPeerConnection) {
+    directRole = 'instructor';
+    getElement('directRoleName').textContent = 'Instructor';
+    getElement('makeOffer').hidden = false;
+    directStatus('Quick instructor · optional device pairing');
+  } else {
+    getElement('directRoleName').textContent = 'Single device';
+    directStatus('Quick instructor · running on this device');
+  }
+  getElement('startup').hidden = true;
+  document.body.classList.remove('setup-mode');
+  scenarioSeconds = 0;
+  paused = true;
+  scenarioStarted = false;
+  scenarioRunState = 'ready';
+  updateRunButtons();
+  unlockInstructor();
+  recordEvent('Scenario ready · quick instructor (no PIN)');
+  renderPatientReadings();
+};
+getElement('chartPairDevices').onclick = () => getElement('directPairing').showModal();
 getElement('choosePatient').onclick = () => chooseDirectRole('patient');
 getElement('makeOffer').onclick = directOffer;
 getElement('scanPairCode').onclick = directScan;
@@ -7873,7 +7938,7 @@ async function directOfflineStatus() {
     if (!('serviceWorker' in navigator)) throw Error('Offline saving unavailable');
     await navigator.serviceWorker.register('./sw.js');
     await navigator.serviceWorker.ready;
-    const cache = await caches.open('pcc-direct-browser-v6');
+    const cache = await caches.open('pcc-direct-browser-v7');
     const resources = ['./index.html'];
     const okay = (
       await Promise.all(resources.map((url) => cache.match(new URL(url, location.href).href)))

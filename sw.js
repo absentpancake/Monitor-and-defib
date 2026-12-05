@@ -1,5 +1,5 @@
 // Use the same offline cache and HTML key the monitor checks in its status banner.
-const CACHE_NAME = 'pcc-direct-browser-v6';
+const CACHE_NAME = 'pcc-direct-browser-v7';
 const homeUrl = new URL(self.registration.scope);
 const indexUrl = new URL('index.html', homeUrl);
 
