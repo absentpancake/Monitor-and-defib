@@ -4,7 +4,7 @@
     ><meta charset="utf-8" /><meta
       name="viewport"
       content="width=device-width,initial-scale=1"
-    /><title>PCC Patient Monitor</title>
+    /><meta name="pcc-build" content="701" /><title>PCC Patient Monitor</title>
     <style>
       :root {
   color-scheme: dark;
@@ -1933,6 +1933,49 @@ body.chart-focus #instructorChart { min-width: 0; max-width: 100%; overflow-x: h
   #instructorChart .scenario-top-controls span { flex-basis: 100%; }
   #instructorChart .chart-heading { flex-wrap: wrap; }
 }
+#monitorUpdates {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #355364;
+  border-radius: 8px;
+  background: #0d161e;
+}
+.monitor-update-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+#monitorUpdates h2, #monitorUpdates p {
+  margin: 0;
+}
+#monitorUpdates h2 {
+  font-size: 1.05rem;
+}
+#monitorUpdates button {
+  min-height: 44px;
+}
+#monitorUpdates label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#monitorUpdates input {
+  width: 18px;
+  height: 18px;
+}
+#monitorUpdateStatus, .monitor-update-last {
+  color: #a6b7c4;
+  font-size: 0.85rem;
+}
+#monitorUpdateBadge {
+  margin-left: 6px;
+  color: #8de0f7;
+  font-size: 0.8em;
+}
     </style></head
   ><body class="setup-mode student-view">
     <section id="startup" class="startup"
@@ -2028,7 +2071,7 @@ body.chart-focus #instructorChart { min-width: 0; max-width: 100%; overflow-x: h
     <header>
       <strong>PCC / PATIENT MONITOR</strong><small>SIMULATION</small>
       <details id="monitorSettings">
-        <summary>Monitor Settings</summary>
+        <summary>Monitor Settings<span id="monitorUpdateBadge" hidden>Update available</span></summary>
         <div class="monitor-settings-controls">
           <button id="openDirectPairing">Pair devices</button>
           <button id="directReconnect" style="background: #28656a">Reconnect</button>
@@ -2039,6 +2082,17 @@ body.chart-focus #instructorChart { min-width: 0; max-width: 100%; overflow-x: h
           <button id="testAudio">Test Audio</button>
           <small id="audioDiagnostic" role="status">Audio not tested</small>
         </div>
+        <section id="monitorUpdates" aria-labelledby="monitorUpdateHeading">
+          <div class="monitor-update-heading">
+            <h2 id="monitorUpdateHeading">Application updates</h2>
+            <p class="monitor-update-last">Last checked <span id="monitorUpdateChecked">Never</span></p>
+          </div>
+          <p>Installed version <strong id="monitorInstalledVersion"></strong></p>
+          <label><input type="checkbox" id="autoUpdateCheck"> Automatically check for updates</label>
+          <button type="button" id="checkMonitorUpdate">Check for updates</button>
+          <p id="monitorUpdateStatus" role="status"></p>
+          <button type="button" id="reloadMonitorUpdate" hidden>Reload to update</button>
+        </section>
       </details>
     </header>
     <main>
@@ -7954,6 +8008,103 @@ async function directOfflineStatus() {
 }
 directOfflineStatus();
 window.addEventListener('pagehide', directStopCamera);
+
+// Check the same published HTML that runs this monitor, bypassing its offline copy.
+const installedRevision = Number(document.querySelector('meta[name="pcc-build"]').content);
+const updateStoragePrefix = 'pcc-direct-updates:' + new URL('.', location.href).pathname;
+const autoUpdateCheck = getElement('autoUpdateCheck');
+const checkUpdateButton = getElement('checkMonitorUpdate');
+const reloadUpdateButton = getElement('reloadMonitorUpdate');
+const updateStatus = getElement('monitorUpdateStatus');
+
+function updatePreference(key, value) {
+  try {
+    const storageKey = updateStoragePrefix + key;
+    if (value === undefined) return localStorage.getItem(storageKey);
+    localStorage.setItem(storageKey, value);
+  } catch {
+    // Checks still work in browsers that block local storage.
+  }
+}
+
+function formatMonitorRevision(revision) {
+  return Math.floor(revision / 100) + '.' + (revision % 100);
+}
+
+function showLastUpdateCheck(time) {
+  const lastChecked = getElement('monitorUpdateChecked');
+  lastChecked.textContent = time ? new Date(time).toLocaleString() : 'Never';
+}
+
+let lastUpdateCheck = Number(updatePreference(':lastChecked')) || 0;
+let lastUpdateAttempt = 0;
+getElement('monitorInstalledVersion').textContent = formatMonitorRevision(installedRevision);
+autoUpdateCheck.checked = updatePreference(':auto') !== 'off';
+showLastUpdateCheck(lastUpdateCheck);
+
+async function checkMonitorUpdate(automatic = false) {
+  if (checkUpdateButton.disabled) return;
+  if (automatic && (!autoUpdateCheck.checked || !navigator.onLine ||
+      document.visibilityState === 'hidden' || Date.now() - lastUpdateAttempt < 300000)) return;
+
+  if (!['http:', 'https:'].includes(location.protocol)) {
+    updateStatus.textContent = 'Open the hosted monitor to check for updates.';
+    return;
+  }
+  lastUpdateAttempt = Date.now();
+  checkUpdateButton.disabled = true;
+  updateStatus.textContent = 'Checking for updates…';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(new URL('./index.html', location.href), {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!response.ok) throw Error('Update check failed');
+    const html = await response.text();
+    const version = html.match(/<meta\s+name="pcc-build"\s+content="(\d+)"\s*\/?>/i);
+    const latestRevision = Number(version?.[1]);
+    if (!Number.isSafeInteger(latestRevision) || latestRevision <= 0) {
+      reloadUpdateButton.hidden = true;
+      getElement('monitorUpdateBadge').hidden = true;
+      updateStatus.textContent = 'The published page has no version marker. Upload the versioned index.html first.';
+      return;
+    }
+
+    lastUpdateCheck = Date.now();
+    updatePreference(':lastChecked', String(lastUpdateCheck));
+    showLastUpdateCheck(lastUpdateCheck);
+    const available = latestRevision > installedRevision;
+    reloadUpdateButton.hidden = !available;
+    getElement('monitorUpdateBadge').hidden = !available;
+    updateStatus.textContent = available
+      ? 'Version ' + formatMonitorRevision(latestRevision) + ' is available.'
+      : latestRevision === installedRevision
+        ? 'You’re up to date.'
+        : 'This copy is newer than the published version.';
+  } catch {
+    updateStatus.textContent = 'Couldn’t reach the published monitor. Try again when online.';
+  } finally {
+    clearTimeout(timeout);
+    checkUpdateButton.disabled = false;
+  }
+}
+
+checkUpdateButton.onclick = () => checkMonitorUpdate();
+autoUpdateCheck.onchange = () => {
+  updatePreference(':auto', autoUpdateCheck.checked ? 'on' : 'off');
+  if (autoUpdateCheck.checked) checkMonitorUpdate(true);
+};
+reloadUpdateButton.onclick = () => {
+  if ((sessionInfo.startedAt || scenarioStarted || directChannel?.readyState === 'open') &&
+      !confirm('Reloading ends the current session and disconnects paired devices. Export any results before reloading. Reload now?')) return;
+  location.reload();
+};
+window.addEventListener('online', () => checkMonitorUpdate(true));
+document.addEventListener('visibilitychange', () => checkMonitorUpdate(true));
+checkMonitorUpdate(true);
+
 
 </script></body
   ></html
